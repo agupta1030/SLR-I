@@ -59,6 +59,15 @@ uint32_t last_cycles = 0;
 uint8_t crsf_rx_buf[CRSF_BUF_SIZE];
 uint16_t crsf_channels[16];
 volatile uint8_t crsf_frame_ready = 0;
+
+volatile uint32_t last_crsf_cycles = 0;
+volatile uint8_t receiver_lost = 1; //start assumed lost - safest default before first frame ever arrives
+#define FAILSAFE_TIMEOUT_MS 300
+
+volatile uint8_t armed = 0;
+#define THROTTLE_ARM_CHANNEL 4 //pick an AUX channel on your TX for the arm switch - channel index 4 = "AUX1" in most setups, confirm against your TX's channel map
+#define THROTTLE_ARM_THRESHOLD 1500 //switch value above this "armed" position
+#define THROTTLE_LOW_THRESHOLD 300 //raw CRSF units; ~172-320 range counts as "stick at idle"
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -116,6 +125,11 @@ int main(void)
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CYCCNT = 0;
   DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_2);
 
   //receiver USART2 - start circular DMA + idle-line detection
   HAL_UARTEx_ReceiveToIdle_DMA(&huart2, crsf_rx_buf, CRSF_BUF_SIZE);
@@ -203,12 +217,72 @@ int main(void)
   float gyro_drift_rate = 0.01f;
   float accel_noise_level = 0.05f;
 
+  //PID gains
+  float KP_ROLL = 2.5f, KI_ROLL = 0.0f, KD_ROLL = 0.0f;
+  float KP_PITCH = 2.5f, KI_PITCH = 0.0f, KD_PITCH = 0.0f;
+
+  #define MAX_ROLL_RATE   180.0f   // deg/s at full stick deflection
+  #define MAX_PITCH_RATE  180.0f
+  #define INTEGRAL_LIMIT  50.0f
+  #define SERVO_OUTPUT_LIMIT 500.0f  // clamps output to +/-500us around center (1500)
+
+  float roll_integral = 0, roll_prev_error = 0;
+  float pitch_integral = 0, pitch_prev_error = 0;
+
+  //these are what the actuator gate reads every loop - start centered/safe
+  float roll_output = 0;
+  float pitch_output = 0;
+  uint16_t throttle_output = 1000;
+
   while (1)
   {
 
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+
+	  uint32_t cycles_since_last_frame = DWT->CYCCNT - last_crsf_cycles;
+	  float ms_since_last_frame = (cycles_since_last_frame / 216000.0f); //216mMHz -> cycles per ms
+
+	  if (ms_since_last_frame > FAILSAFE_TIMEOUT_MS) {
+		  receiver_lost = 1;
+	  }
+
+	  uint8_t arm_switch_on = (crsf_channels[THROTTLE_ARM_CHANNEL] > THROTTLE_ARM_THRESHOLD);
+	  uint8_t throttle_is_low = (crsf_channels[2] < (172 + THROTTLE_LOW_THRESHOLD));
+
+	  if (receiver_lost) {
+		  armed = 0; // fail safe always wins — disarm immediately regardless of switch position
+	  }
+	  else if (!armed && arm_switch_on && throttle_is_low) {
+	      armed = 1;   // only allow arming if throttle is confirmed low at the moment of the switch flip
+	      roll_integral = 0;
+	      pitch_integral = 0;
+	      roll_prev_error = 0;
+	      pitch_prev_error = 0;
+	  }
+	  else if (armed && !arm_switch_on) {
+	      armed = 0;   // switch off always disarms, no conditions
+	  }
+
+	  if (armed) {
+		  	  TIM2->CCR1 = throttle_output;
+		  	  TIM2->CCR2 = throttle_output;
+
+			// TVC authority scales with thrust — deflecting the nozzle at low throttle
+			// does much less than at high throttle, so scale correction accordingly.
+			float throttle_fraction = (throttle_output - 1000) / 1000.0f;  // 0.0 to 1.0
+			if (throttle_fraction < 0.15f) throttle_fraction = 0.15f;      // floor so you're never at literal zero authority scaling
+
+			TIM4->CCR1 = 1500 + (int)(roll_output * throttle_fraction);
+			TIM4->CCR2 = 1500 + (int)(pitch_output * throttle_fraction);
+	    } else {
+	        TIM2->CCR1 = 1000;
+	        TIM2->CCR2 = 1000;
+	        TIM4->CCR1 = 1500;
+	        TIM4->CCR2 = 1500;
+	    }
+
   if(gyro_data_ready){
 	  gyro_data_ready = 0;
 
@@ -263,12 +337,58 @@ int main(void)
 	  float ay_g = ay_raw / 2048.0f;
 	  float az_g = az_raw / 2048.0f;
 
-
-
 	  roll_estimate += gx_dps * dt_s;
 	  pitch_estimate += gy_dps * dt_s;
 
 	  uncertainty += gyro_drift_rate * dt_s;
+
+	  // --- PID: roll and pitch rate control ---
+	  float roll_stick  = ((float)(crsf_channels[0] - 992)) / 820.0f;  // -1.0 to +1.0
+	  float pitch_stick = ((float)(crsf_channels[1] - 992)) / 820.0f;
+
+	  float roll_rate_setpoint  = roll_stick  * MAX_ROLL_RATE;
+	  float pitch_rate_setpoint = pitch_stick * MAX_PITCH_RATE;
+
+	  float roll_error  = roll_rate_setpoint  - gx_dps;
+	  float pitch_error = pitch_rate_setpoint - gy_dps;
+
+	  // Roll PID
+	  float roll_p = KP_ROLL * roll_error;
+
+	  roll_integral += roll_error * dt_s;
+	  if (roll_integral > INTEGRAL_LIMIT) roll_integral = INTEGRAL_LIMIT;
+	  if (roll_integral < -INTEGRAL_LIMIT) roll_integral = -INTEGRAL_LIMIT;
+	  float roll_i = KI_ROLL * roll_integral;
+
+	  float roll_derivative = (roll_error - roll_prev_error) / dt_s;
+	  roll_prev_error = roll_error;
+	  float roll_d = KD_ROLL * roll_derivative;
+
+	  roll_output = roll_p + roll_i + roll_d;
+	  if (roll_output > SERVO_OUTPUT_LIMIT) roll_output = SERVO_OUTPUT_LIMIT;
+	  if (roll_output < -SERVO_OUTPUT_LIMIT) roll_output = -SERVO_OUTPUT_LIMIT;
+
+	  // Pitch PID
+	  float pitch_p = KP_PITCH * pitch_error;
+
+	  pitch_integral += pitch_error * dt_s;
+	  if (pitch_integral > INTEGRAL_LIMIT) pitch_integral = INTEGRAL_LIMIT;
+	  if (pitch_integral < -INTEGRAL_LIMIT) pitch_integral = -INTEGRAL_LIMIT;
+	  float pitch_i = KI_PITCH * pitch_integral;
+
+	  float pitch_derivative = (pitch_error - pitch_prev_error) / dt_s;
+	  pitch_prev_error = pitch_error;
+	  float pitch_d = KD_PITCH * pitch_derivative;
+
+	  pitch_output = pitch_p + pitch_i + pitch_d;
+	  if (pitch_output > SERVO_OUTPUT_LIMIT) pitch_output = SERVO_OUTPUT_LIMIT;
+	  if (pitch_output < -SERVO_OUTPUT_LIMIT) pitch_output = -SERVO_OUTPUT_LIMIT;
+
+	  // Throttle: direct passthrough from stick, no PID — clamp to valid range
+	  int32_t throttle_us = 1000 + ((crsf_channels[2] - 172) * 1000) / (1811 - 172);
+	  if (throttle_us < 1000) throttle_us = 1000;
+	  if (throttle_us > 2000) throttle_us = 2000;
+	  throttle_output = (uint16_t)throttle_us;
 
 
 	  a_roll = atan2f(ay_g, az_g) * (180.0f/M_PI);
@@ -281,10 +401,14 @@ int main(void)
 
 	  uncertainty *= (1.0f - a_weight);
 
-
 	  static char buf[128];
 	  int n = snprintf(buf, sizeof(buf), "Roll: %.4f | Pitch: %.4f\r\n", roll_estimate, pitch_estimate);
 	  CDC_Transmit_FS((uint8_t*)buf, n);
+
+	  static char pid_buf[128];
+	  int pn = snprintf(pid_buf, sizeof(pid_buf), "RollOut:%.1f,PitchOut:%.1f,GxDps:%.1f,GyDps:%.1f\r\n",
+	                     roll_output, pitch_output, gx_dps, gy_dps);
+	  CDC_Transmit_FS((uint8_t*)pid_buf, pn);
   	  }
   	  //HAL_Delay(1000);
 //	  static char test_msg[] = "USB is alive with peripherals active!\r\n";
@@ -293,9 +417,10 @@ int main(void)
   	  if (crsf_frame_ready) {
   		  crsf_frame_ready = 0;
   		  static char crsf_buf[64];
-  		  int n = snprintf(crsf_buf, sizeof(crsf_buf), "T:%u R:%u P:%u Y:%u\r\n",
-  				  crsf_channels[2], crsf_channels[0], crsf_channels[1], crsf_channels[3]);
-  		  CDC_Transmit_FS((uint8_t*)crsf_buf, n);
+  		int n = snprintf(crsf_buf, sizeof(crsf_buf), "T:%u,R:%u,P:%u,Y:%u,Armed:%u,Lost:%u\r\n",
+  		              crsf_channels[2], crsf_channels[0], crsf_channels[1], crsf_channels[3],
+  		              armed, receiver_lost);
+  		    CDC_Transmit_FS((uint8_t*)crsf_buf, n);
   	  }
   }
   /* USER CODE END 3 */
@@ -384,6 +509,9 @@ static void crsf_parse_frame(uint8_t *buf) {
 	uint8_t crc_calc = crsf_crc8(&buf[2], len - 1);
 	uint8_t crc_recv = buf[2 + len - 1];
 	if (crc_calc != crc_recv) return; //corrupted frame, drop it silently
+
+	last_crsf_cycles = DWT->CYCCNT;
+	receiver_lost = 0;
 
 	uint8_t *p = &buf[3];
 	uint32_t bitbuf = 0;
