@@ -30,6 +30,7 @@
 /* USER CODE BEGIN Includes */
 #include "usbd_cdc_if.h"
 #include <math.h>
+#include "pca9685.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -73,6 +74,8 @@ volatile uint8_t armed = 0;
 #define THROTTLE_ARM_CHANNEL 4 //pick an AUX channel on your TX for the arm switch - channel index 4 = "AUX1" in most setups, confirm against your TX's channel map
 #define THROTTLE_ARM_THRESHOLD 1500 //switch value above this "armed" position
 #define THROTTLE_LOW_THRESHOLD 300 //raw CRSF units; ~172-320 range counts as "stick at idle"
+
+pca9685_handle_t pca;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -83,54 +86,7 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-void PCA9685_WriteRegister(uint8_type reg, uint8_t data, uint8_t bits = 1) {
-	if (HAL_I2C_Mem_Write(
-			&hi2c1, // Use I2C1 (PB8 and PB9)
-			PCA9685_ADDR, // Which device to communicate with
-			reg, // which register to write to
-			I2C_MEMADD_SIZE_8BIT, //
-			&data, // data to send
-			bits, // send one byte
-			100 // time in ms
-	) != HAL_OK) {
-		Error_Handler();
-	}
-}
 
-void PCA9685_Init(void) {
-	// Put PCA into sleep mode
-	PCA9685_WriteRegister(PCA9685_MODE1, 0x10);
-
-	// Set PWM freq to approx 50 Hz
-	PCA9685_WriteRegister(PCA9685_PRESCALE, 121);
-
-	// Configure output mode
-	PCA9685_WriteRegister(PCA9685_MODE2, 0x04);
-
-	// Wake up and enable register auto-increment
-	PCA9685_WriteRegister(PCA9685_MODE1, 0x10);
-
-	// Wait for oscillator to stabilize
-	HAL_Delay(1);
-}
-
-void PCA9685_SetServo(uint8 channel, uint16_t pulse_us) {
-	if (channel >= 16) return;
-
-	uint16_t count = (pulse_us * 4096UL) / 20000;
-
-	// Calculate starting register for channel
-	uint8_t reg = 0x06 + (4 * channel);
-
-	uint8_t data[4];
-
-	data[0] = 0; // ON low byte
-	data[1] = 0; // ON high byte
-	data[2] = count & 0xFF; // OFF low byte
-	data[3] = (count >> 8) & 0xFF; // ON high byte
-
-	PCA9685_WriteRegister(reg, data, 4);
-}
 /* USER CODE END 0 */
 
 /**
@@ -253,17 +209,21 @@ int main(void)
   HAL_GPIO_WritePin(GYRO_CS_GPIO_Port, GYRO_CS_Pin, GPIO_PIN_SET);
   HAL_Delay(50);
 #endif
+
+	pca.i2c_handle = &hi2c1;
+	pca.device_address = PCA9685_ADDR;
+	pca.inverted = false;
+
+	if(!pca9685_init(&pca)) {
+		Error_Handler();
+	}
+
+	if(!pca9685_set_pwm_frequency(&pca, 50)) {
+		Error_Handler();
+	}
+
+	HAL_Delay(1);
   /* USER CODE END 2 */
-
-  PCA9685_Init();
-
-  PCA9685_SetServo(0, 972);
-
-  HAL_DELAY(1000);
-
-  PCA9685_SetServo(0, 1972);
-
-  HAL_DELAY(1000);
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -489,8 +449,20 @@ int main(void)
   		    CDC_Transmit_FS((uint8_t*)crsf_buf, n);
   	  }
 #endif
+
+  if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
+	Error_Handler();
   }
 
+  HAL_Delay(1000);
+
+  if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
+	Error_Handler();
+  }
+
+  HAL_Delay(1000);
+
+  }
   /* USER CODE END 3 */
 }
 
