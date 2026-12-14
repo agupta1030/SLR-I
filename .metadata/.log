@@ -1,0 +1,39 @@
+!SESSION 2026-12-07 09:53:13.801 -----------------------------------------------
+eclipse.buildId=Version 2.3.0
+java.version=21.0.12.1
+java.vendor=Eclipse Adoptium
+BootLoader constants: OS=macosx, ARCH=aarch64, WS=cocoa, NL=en_US
+Framework arguments:  -keyring /Users/Furby/.eclipse_keyring
+Command-line arguments:  -os macosx -ws cocoa -arch aarch64 -keyring /Users/Furby/.eclipse_keyring
+
+!ENTRY com.st.stm32cube.ide.mcu.informationcenter 1 1 2026-12-07 09:53:29.499
+!MESSAGE Log4j2 initialized with config file /Users/Furby/projects/SLR-I/.metadata/.log4j2.xml
+
+!ENTRY com.st.stm32cube.ide.mcu.ide 1 1 2026-12-07 09:53:31.983
+!MESSAGE Started RMI Server, listening on port 41337
+!SESSION 2026-12-12 08:15:18.496 -----------------------------------------------
+eclipse.buildId=Version 2.3.0
+java.version=21.0.12.1
+java.vendor=Eclipse Adoptium
+BootLoader constants: OS=macosx, ARCH=aarch64, WS=cocoa, NL=en_US
+Framework arguments:  -keyring /Users/Furby/.eclipse_keyring
+Command-line arguments:  -os macosx -ws cocoa -arch aarch64 -keyring /Users/Furby/.eclipse_keyring
+
+!ENTRY com.st.stm32cube.ide.mcu.informationcenter 1 1 2026-12-12 08:15:25.060
+!MESSAGE Log4j2 initialized with config file /Users/Furby/projects/SLR-I/.metadata/.log4j2.xml
+
+!ENTRY com.st.stm32cube.ide.mcu.ide 1 1 2026-12-12 08:15:27.384
+!MESSAGE Started RMI Server, listening on port 41337
+!SESSION 2026-12-13 16:01:03.555 -----------------------------------------------
+eclipse.buildId=Version 2.3.0
+java.version=21.0.12.1
+java.vendor=Eclipse Adoptium
+BootLoader constants: OS=macosx, ARCH=aarch64, WS=cocoa, NL=en_US
+Framework arguments:  -keyring /Users/Furby/.eclipse_keyring
+Command-line arguments:  -os macosx -ws cocoa -arch aarch64 -keyring /Users/Furby/.eclipse_keyring -data /Users/Furby/projects/SLR-I
+
+!ENTRY com.st.stm32cube.ide.mcu.informationcenter 1 1 2026-12-13 16:01:08.326
+!MESSAGE Log4j2 initialized with config file /Users/Furby/projects/SLR-I/.metadata/.log4j2.xml
+
+!ENTRY com.st.stm32cube.ide.mcu.ide 1 1 2026-12-13 16:01:11.022
+!MESSAGE Started RMI Server, listening on port 41338

@@ -42,6 +42,11 @@
 #define GYRO_SPI_READ  0x80  // 1000 0000 (Sets MSB to 1)
 #define GYRO_SPI_WRITE 0x7F  // 0111 1111 (Clears MSB to 0)
 #define CRSF_BUF_SIZE 64
+
+#define PCA9685_ADDR 		(0x40 << 1)
+#define PCA9685_MODE1 		0x00
+#define PCA9685_MODE2 		0x01
+#define PCA9685_PRESCALE 	0xFE
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -78,7 +83,54 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+void PCA9685_WriteRegister(uint8_type reg, uint8_t data, uint8_t bits = 1) {
+	if (HAL_I2C_Mem_Write(
+			&hi2c1, // Use I2C1 (PB8 and PB9)
+			PCA9685_ADDR, // Which device to communicate with
+			reg, // which register to write to
+			I2C_MEMADD_SIZE_8BIT, //
+			&data, // data to send
+			bits, // send one byte
+			100 // time in ms
+	) != HAL_OK) {
+		Error_Handler();
+	}
+}
 
+void PCA9685_Init(void) {
+	// Put PCA into sleep mode
+	PCA9685_WriteRegister(PCA9685_MODE1, 0x10);
+
+	// Set PWM freq to approx 50 Hz
+	PCA9685_WriteRegister(PCA9685_PRESCALE, 121);
+
+	// Configure output mode
+	PCA9685_WriteRegister(PCA9685_MODE2, 0x04);
+
+	// Wake up and enable register auto-increment
+	PCA9685_WriteRegister(PCA9685_MODE1, 0x10);
+
+	// Wait for oscillator to stabilize
+	HAL_Delay(1);
+}
+
+void PCA9685_SetServo(uint8 channel, uint16_t pulse_us) {
+	if (channel >= 16) return;
+
+	uint16_t count = (pulse_us * 4096UL) / 20000;
+
+	// Calculate starting register for channel
+	uint8_t reg = 0x06 + (4 * channel);
+
+	uint8_t data[4];
+
+	data[0] = 0; // ON low byte
+	data[1] = 0; // ON high byte
+	data[2] = count & 0xFF; // OFF low byte
+	data[3] = (count >> 8) & 0xFF; // ON high byte
+
+	PCA9685_WriteRegister(reg, data, 4);
+}
 /* USER CODE END 0 */
 
 /**
@@ -121,6 +173,7 @@ int main(void)
   MX_TIM6_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
+#if 0
   HAL_Delay(3000);
   CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
   DWT->CYCCNT = 0;
@@ -199,10 +252,22 @@ int main(void)
 
   HAL_GPIO_WritePin(GYRO_CS_GPIO_Port, GYRO_CS_Pin, GPIO_PIN_SET);
   HAL_Delay(50);
+#endif
   /* USER CODE END 2 */
+
+  PCA9685_Init();
+
+  PCA9685_SetServo(0, 972);
+
+  HAL_DELAY(1000);
+
+  PCA9685_SetServo(0, 1972);
+
+  HAL_DELAY(1000);
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
+#if 0
   float g_roll = 0;
   float g_pitch = 0;
   float g_yaw = 0;
@@ -233,6 +298,7 @@ int main(void)
   float roll_output = 0;
   float pitch_output = 0;
   uint16_t throttle_output = 1000;
+#endif
 
   while (1)
   {
@@ -240,7 +306,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-
+#if 0
 	  uint32_t cycles_since_last_frame = DWT->CYCCNT - last_crsf_cycles;
 	  float ms_since_last_frame = (cycles_since_last_frame / 216000.0f); //216mMHz -> cycles per ms
 
@@ -422,7 +488,9 @@ int main(void)
   		              armed, receiver_lost);
   		    CDC_Transmit_FS((uint8_t*)crsf_buf, n);
   	  }
+#endif
   }
+
   /* USER CODE END 3 */
 }
 
@@ -479,6 +547,7 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+#if 0
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
     if (GPIO_Pin == GYRO_DRDY_Pin) // Safe check against your custom label
@@ -540,6 +609,7 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
 		__HAL_DMA_DISABLE_IT(&hdma_usart2_rx, DMA_IT_HT);
 	}
 }
+#endif
 /* USER CODE END 4 */
 
 /**
