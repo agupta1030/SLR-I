@@ -10,3 +10,4 @@ Release/
 *.list
 mx.scratch
 .settings/
+.vscode/
