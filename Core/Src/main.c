@@ -29,8 +29,10 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "usbd_cdc_if.h"
+#include <stdio.h>
 #include <math.h>
 #include "pca9685.h"
+#include "icm42688p.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -209,6 +211,8 @@ int main(void)
   HAL_GPIO_WritePin(GYRO_CS_GPIO_Port, GYRO_CS_Pin, GPIO_PIN_SET);
   HAL_Delay(50);
 #endif
+	icm42688p_status_t imu_status = icm42688p_init();
+	icm42688p_sample_t sample;
 
 	pca.i2c_handle = &hi2c1;
 	pca.device_address = PCA9685_ADDR;
@@ -449,19 +453,48 @@ int main(void)
   		    CDC_Transmit_FS((uint8_t*)crsf_buf, n);
   	  }
 #endif
+	static char buffer[128];
+	if (imu_status == ICM42688P_OK) {
+		if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
+			// ACCELEROMETER
+			int len = snprintf(buffer, sizeof(buffer),
+							"AX: %d | AY: %d | AZ: %d\r\n",
+							sample.ax, sample.ay, sample.az);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
 
-  if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
-	Error_Handler();
-  }
+			// GYROSCOPE
+			len = snprintf(buffer, sizeof(buffer),
+							"GX: %d | GY: %d | GZ: %d\r\n",
+							sample.gx, sample.gy, sample.gz);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
 
-  HAL_Delay(1000);
+			// TEMPERATURE
+			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
+		} else {
+			static char msg[] = "IMU read failed\r\n";
+			CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
+		}
+	} else {
+		int len = snprintf(buffer, sizeof(buffer),
+					"IMU initialization failed: %d\r\n",
+					imu_status);
+		CDC_Transmit_FS((uint8_t *)buffer, len);
+	}
 
-  if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
-	Error_Handler();
-  }
+//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
+// 	Error_Handler();
+//   }
 
-  HAL_Delay(1000);
+//   HAL_Delay(1000);
 
+//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
+// 	Error_Handler();
+//   }
+
+//   HAL_Delay(1000);
+
+	HAL_DELAY(250);
   }
   /* USER CODE END 3 */
 }
