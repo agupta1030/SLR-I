@@ -77,6 +77,11 @@ volatile uint8_t armed = 0;
 #define THROTTLE_ARM_THRESHOLD 1500 //switch value above this "armed" position
 #define THROTTLE_LOW_THRESHOLD 300 //raw CRSF units; ~172-320 range counts as "stick at idle"
 
+volatile uint32_t imu_period_cycles = 0;
+
+static uint32_t last_interrupt_cycles = 0;
+static uint8_t is_first_interrupt = 1;
+
 pca9685_handle_t pca;
 /* USER CODE END PV */
 
@@ -131,8 +136,19 @@ int main(void)
   MX_TIM6_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
+
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+
+    DWT->CYCCNT = 0;
+
+  	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 	icm42688p_status_t imu_status = icm42688p_init();
 	icm42688p_sample_t sample;
+
+	if (imu_status != ICM42688P_OK)
+	{
+	    Error_Handler();
+	}
 
 	pca.i2c_handle = &hi2c1;
 	pca.device_address = PCA9685_ADDR;
@@ -165,23 +181,35 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 	static char buffer[128];
-	if (imu_status == ICM42688P_OK) {
+	if (gyro_data_ready) {
+		gyro_data_ready = 0;
+
+		//calculate time between interrupts
+	    float dt = (float)imu_period_cycles / (float)SystemCoreClock;
+
+
 		if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
-			// ACCELEROMETER
-			int len = snprintf(buffer, sizeof(buffer),
-							"AX: %d | AY: %d | AZ: %d\r\n",
-							sample.ax, sample.ay, sample.az);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
+//			// ACCELEROMETER
+//			int len = snprintf(buffer, sizeof(buffer),
+//							"AX: %d | AY: %d | AZ: %d\r\n",
+//							sample.ax, sample.ay, sample.az);
+//			CDC_Transmit_FS((uint8_t *)buffer, len);
+//
+//			// GYROSCOPE
+//			len = snprintf(buffer, sizeof(buffer),
+//							"GX: %d | GY: %d | GZ: %d\r\n",
+//							sample.gx, sample.gy, sample.gz);
+//			CDC_Transmit_FS((uint8_t *)buffer, len);
+//
+//			// TEMPERATURE
+//			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
+//			CDC_Transmit_FS((uint8_t *)buffer, len);
 
-			// GYROSCOPE
-			len = snprintf(buffer, sizeof(buffer),
-							"GX: %d | GY: %d | GZ: %d\r\n",
-							sample.gx, sample.gy, sample.gz);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
+			d_pitch = sample.gx * dt;
+			d_roll = sample.gy *dt;
+			d_yaw = sample.gz *dt;
 
-			// TEMPERATURE
-			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
+
 		} else {
 			static char msg[] = "IMU read failed\r\n";
 			CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
@@ -205,7 +233,7 @@ int main(void)
 
 //   HAL_Delay(1000);
 
-	HAL_Delay(250);
+
   }
   /* USER CODE END 3 */
 }
@@ -263,7 +291,23 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == IMU_INT_Pin)
+    {
+    	uint32_t now = DWT->CYCCNT;
 
+		if (!is_first_interrupt)
+		{
+			imu_period_cycles = now - last_interrupt_cycles;
+		}
+
+		is_first_interrupt = 0;
+		last_interrupt_cycles = now;
+
+		gyro_data_ready = 1;
+    }
+}
 /* USER CODE END 4 */
 
 /**
