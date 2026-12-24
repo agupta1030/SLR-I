@@ -226,6 +226,12 @@ int main(void)
 		Error_Handler();
 	}
 
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, 1000);
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, 1000);
+
+	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
+	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
+
 	HAL_Delay(1);
   /* USER CODE END 2 */
 
