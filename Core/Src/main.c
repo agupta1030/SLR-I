@@ -50,6 +50,11 @@
 #define PCA9685_MODE1 		0x00
 #define PCA9685_MODE2 		0x01
 #define PCA9685_PRESCALE 	0xFE
+
+#define FILTER_ALPHA 0.98f
+#define RAD_TO_DEG 57.2957795f        // 180/pi for conversion
+#define GYRO_FULL_SCALE_DPS 2000.0f   // 
+
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -137,11 +142,10 @@ int main(void)
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
 
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+  DWT->CYCCNT = 0;
+  DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 
-    DWT->CYCCNT = 0;
-
-  	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 	icm42688p_status_t imu_status = icm42688p_init();
 	icm42688p_sample_t sample;
 
@@ -169,6 +173,15 @@ int main(void)
 	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
 
 	HAL_Delay(1);
+
+
+  uint32_t last_sample_number = 0;
+  uint32_t last_sample_cycle = 0;
+  bool filter_initialized = false;
+
+  float tilt_x_deg = 0.0f; 
+  float tilt_y_deg = 0.0f; 
+  float tilt_z_deg = 0.0f; 
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -184,31 +197,48 @@ int main(void)
 	if (gyro_data_ready) {
 		gyro_data_ready = 0;
 
-		//calculate time between interrupts
-	    float dt = (float)imu_period_cycles / (float)SystemCoreClock;
-
+		//calculate time between interrupts in seconds
+    float dt = (float) imu_period_cycles / (float) SystemCoreClock;
 
 		if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
-//			// ACCELEROMETER
-//			int len = snprintf(buffer, sizeof(buffer),
-//							"AX: %d | AY: %d | AZ: %d\r\n",
-//							sample.ax, sample.ay, sample.az);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
-//
-//			// GYROSCOPE
-//			len = snprintf(buffer, sizeof(buffer),
-//							"GX: %d | GY: %d | GZ: %d\r\n",
-//							sample.gx, sample.gy, sample.gz);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
-//
-//			// TEMPERATURE
-//			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
+      // DEBUGGING
+			int len = snprintf(buffer, sizeof(buffer),
+							"ax: %d ay: %d az: %d\r\n",
+							sample.ax, sample.ay, sample.az);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
 
-			d_pitch = sample.gx * dt;
-			d_roll = sample.gy *dt;
-			d_yaw = sample.gz *dt;
+			len = snprintf(buffer, sizeof(buffer),
+							"gx: %d | gy: %d | gz: %d\r\n",
+							sample.gx, sample.gy, sample.gz);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
 
+			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
+			CDC_Transmit_FS((uint8_t *)buffer, len);
+
+      float gyro_x_dps = (float)sample.gx / 16.384f;  // rotation rate per second (16.384 converion factor from counts to dps)
+      float delta_x_deg = gyro_x_dps * dt;            // estimated change in angle
+
+      float gyro_y_dps = (float)sample.gy / 16.384f;
+      float delta_y_deg = gyro_y_dps * dt;
+
+      float gyro_z_dps = (float)sample.gz / 16.384f;
+      float delta_z_deg = gyro_z_dps * dt;
+
+      // Using GYRO ONLY data (no filter)
+      // tilt_x_deg += delta_x_deg;
+      // tilt_y_deg += delta_y_deg;
+      // tilt_z_deg += delta_z_deg;
+
+      float accel_tilt_x_deg = atan2f((float)sample.ay, (float)sample.az) * RAD_TO_DEG;
+      float predicted_x_deg = tilt_x_deg + delta_x_deg;
+      tilt_x_deg = FILTER_ALPHA * predicted_x_deg + (1.00f - FILTER_ALPHA) * accel_tilt_x_deg;
+
+      float accel_tilt_y_deg = atan2f(-(float)sample.ax, (float)sample.az) * RAD_TO_DEG;
+      float predicted_y_deg = tilt_y_deg + delta_y_deg;
+      tilt_y_deg = FILTER_ALPHA * predicted_y_deg + (1.00f - FILTER_ALPHA) * accel_tilt_y_deg;
+
+      // Integrate Z gyro only because gravity gives no yaw (z-axis) reference
+      tilt_z_deg += delta_z_deg;
 
 		} else {
 			static char msg[] = "IMU read failed\r\n";
@@ -232,8 +262,6 @@ int main(void)
 //   }
 
 //   HAL_Delay(1000);
-
-
   }
   /* USER CODE END 3 */
 }
@@ -291,22 +319,23 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
+
+// Counts CPU cycles between two IMU events
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-    if (GPIO_Pin == IMU_INT_Pin)
-    {
-    	uint32_t now = DWT->CYCCNT;
+  if (GPIO_Pin != IMU_INT_Pin) {    // confirm interrupt came from IMU pin
+    return;
+  }
 
-		if (!is_first_interrupt)
-		{
-			imu_period_cycles = now - last_interrupt_cycles;
-		}
+  uint32_t now = DWT->CYCCNT;       // current cycles
 
-		is_first_interrupt = 0;
-		last_interrupt_cycles = now;
+  if (is_first_interrupt == 0) {    // confirm mulitple readings so theres two values to do calculations
+    imu_period_cycles = now - last_interrupt_cycles;
+    gyro_data_ready = 1;
+  }
 
-		gyro_data_ready = 1;
-    }
+  last_interrupt_cycles = now;
+  is_first_interrupt = 0;
 }
 /* USER CODE END 4 */
 
