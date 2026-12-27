@@ -240,6 +240,21 @@ int main(void)
       // Integrate Z gyro only because gravity gives no yaw (z-axis) reference
       tilt_z_deg += delta_z_deg;
 
+      static uint32_t last_print_ms = 0;
+      uint32_t now_ms = HAL_GetTick(); // ms elapsed since microcontroller started
+
+      if (now_ms - last_print_ms >= 100u) {
+        last_print_ms = now_ms;
+
+        int len = snprintf(buffer, sizeof(buffer),
+                           "X: %.2f deg Y: %.2f deg Z: %.2f deg \r\n",
+                           tilt_x_deg, tilt_y_deg, tilt_z_deg);
+
+        if (len > 0 && len < (int)sizeof(buffer)) {
+          CDC_Transmit_FS((uint8_t *)buffer, (uint16_t)len);
+        }
+      }
+
 		} else {
 			static char msg[] = "IMU read failed\r\n";
 			CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
