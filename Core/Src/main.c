@@ -103,8 +103,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	  uint8_t tx_address;
-	  uint8_t rx_response;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -156,12 +154,12 @@ int main(void)
   if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
   if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
 
-  HAL_DELAY(3000);
+  HAL_Delay(3000);
 
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_MIN_US + 100);
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ESC_MIN_US + 100);
 
-  HAL_DELAY(3000);
+  HAL_Delay(3000);
 
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_OFF_US);
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ESC_OFF_US);
