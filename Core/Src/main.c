@@ -136,6 +136,7 @@ int main(void)
 	icm42688p_status_t imu_status = icm42688p_init();
 	icm42688p_sample_t sample;
 
+  /*
 	pca.i2c_handle = &hi2c1;
 	pca.device_address = PCA9685_ADDR;
 	pca.inverted = false;
@@ -147,6 +148,7 @@ int main(void)
 	if(!pca9685_set_pwm_frequency(&pca, 50)) {
 		Error_Handler();
 	}
+  */
 
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_OFF_US);
 	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ESC_OFF_US);
