@@ -109,8 +109,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	  uint8_t tx_address;
-	  uint8_t rx_response;
+  uint8_t tx_address;
+  uint8_t rx_response;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -174,11 +174,6 @@ int main(void)
 
 	HAL_Delay(1);
 
-
-  uint32_t last_sample_number = 0;
-  uint32_t last_sample_cycle = 0;
-  bool filter_initialized = false;
-
   float tilt_x_deg = 0.0f; 
   float tilt_y_deg = 0.0f; 
   float tilt_z_deg = 0.0f; 
@@ -193,90 +188,90 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	static char buffer[128];
-	if (gyro_data_ready) {
-		gyro_data_ready = 0;
+    static char buffer[128];
+    if (gyro_data_ready) {
+      gyro_data_ready = 0;
 
-		//calculate time between interrupts in seconds
-    float dt = (float) imu_period_cycles / (float) SystemCoreClock;
+      //calculate time between interrupts in seconds
+      float dt = (float) imu_period_cycles / (float) SystemCoreClock;
 
-		if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
-      // DEBUGGING
-			int len = snprintf(buffer, sizeof(buffer),
-							"ax: %d ay: %d az: %d\r\n",
-							sample.ax, sample.ay, sample.az);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
-
-			len = snprintf(buffer, sizeof(buffer),
-							"gx: %d | gy: %d | gz: %d\r\n",
-							sample.gx, sample.gy, sample.gz);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
-
-			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
-			CDC_Transmit_FS((uint8_t *)buffer, len);
-
-      float gyro_x_dps = (float)sample.gx / 16.384f;  // rotation rate per second (16.384 converion factor from counts to dps)
-      float delta_x_deg = gyro_x_dps * dt;            // estimated change in angle
-
-      float gyro_y_dps = (float)sample.gy / 16.384f;
-      float delta_y_deg = gyro_y_dps * dt;
-
-      float gyro_z_dps = (float)sample.gz / 16.384f;
-      float delta_z_deg = gyro_z_dps * dt;
-
-      // Using GYRO ONLY data (no filter)
-      // tilt_x_deg += delta_x_deg;
-      // tilt_y_deg += delta_y_deg;
-      // tilt_z_deg += delta_z_deg;
-
-      float accel_tilt_x_deg = atan2f((float)sample.ay, (float)sample.az) * RAD_TO_DEG;
-      float predicted_x_deg = tilt_x_deg + delta_x_deg;
-      tilt_x_deg = FILTER_ALPHA * predicted_x_deg + (1.00f - FILTER_ALPHA) * accel_tilt_x_deg;
-
-      float accel_tilt_y_deg = atan2f(-(float)sample.ax, (float)sample.az) * RAD_TO_DEG;
-      float predicted_y_deg = tilt_y_deg + delta_y_deg;
-      tilt_y_deg = FILTER_ALPHA * predicted_y_deg + (1.00f - FILTER_ALPHA) * accel_tilt_y_deg;
-
-      // Integrate Z gyro only because gravity gives no yaw (z-axis) reference
-      tilt_z_deg += delta_z_deg;
-
-      static uint32_t last_print_ms = 0;
-      uint32_t now_ms = HAL_GetTick(); // ms elapsed since microcontroller started
-
-      if (now_ms - last_print_ms >= 100u) {
-        last_print_ms = now_ms;
-
+      if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
+        // DEBUGGING
         int len = snprintf(buffer, sizeof(buffer),
-                           "X: %.2f deg Y: %.2f deg Z: %.2f deg \r\n",
-                           tilt_x_deg, tilt_y_deg, tilt_z_deg);
+                "ax: %d ay: %d az: %d\r\n",
+                sample.ax, sample.ay, sample.az);
+        CDC_Transmit_FS((uint8_t *)buffer, len);
 
-        if (len > 0 && len < (int)sizeof(buffer)) {
-          CDC_Transmit_FS((uint8_t *)buffer, (uint16_t)len);
+        len = snprintf(buffer, sizeof(buffer),
+                "gx: %d | gy: %d | gz: %d\r\n",
+                sample.gx, sample.gy, sample.gz);
+        CDC_Transmit_FS((uint8_t *)buffer, len);
+
+        len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
+        CDC_Transmit_FS((uint8_t *)buffer, len);
+
+        float gyro_x_dps = (float)sample.gx / 16.384f;  // rotation rate per second (16.384 converion factor from counts to dps)
+        float delta_x_deg = gyro_x_dps * dt;            // estimated change in angle
+
+        float gyro_y_dps = (float)sample.gy / 16.384f;
+        float delta_y_deg = gyro_y_dps * dt;
+
+        float gyro_z_dps = (float)sample.gz / 16.384f;
+        float delta_z_deg = gyro_z_dps * dt;
+
+        // Using GYRO ONLY data (no filter)
+        // tilt_x_deg += delta_x_deg;
+        // tilt_y_deg += delta_y_deg;
+        // tilt_z_deg += delta_z_deg;
+
+        float accel_tilt_x_deg = atan2f((float)sample.ay, (float)sample.az) * RAD_TO_DEG;
+        float predicted_x_deg = tilt_x_deg + delta_x_deg;
+        tilt_x_deg = FILTER_ALPHA * predicted_x_deg + (1.00f - FILTER_ALPHA) * accel_tilt_x_deg;
+
+        float accel_tilt_y_deg = atan2f(-(float)sample.ax, (float)sample.az) * RAD_TO_DEG;
+        float predicted_y_deg = tilt_y_deg + delta_y_deg;
+        tilt_y_deg = FILTER_ALPHA * predicted_y_deg + (1.00f - FILTER_ALPHA) * accel_tilt_y_deg;
+
+        // Integrate Z gyro only because gravity gives no yaw (z-axis) reference
+        tilt_z_deg += delta_z_deg;
+
+        static uint32_t last_print_ms = 0;
+        uint32_t now_ms = HAL_GetTick(); // ms elapsed since microcontroller started
+
+        if (now_ms - last_print_ms >= 100u) {
+          last_print_ms = now_ms;
+
+          int len = snprintf(buffer, sizeof(buffer),
+                            "X: %.2f deg Y: %.2f deg Z: %.2f deg \r\n",
+                            tilt_x_deg, tilt_y_deg, tilt_z_deg);
+
+          if (len > 0 && len < (int)sizeof(buffer)) {
+            CDC_Transmit_FS((uint8_t *)buffer, (uint16_t)len);
+          }
         }
+
+      } else {
+        static char msg[] = "IMU read failed\r\n";
+        CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
       }
+    } else {
+      int len = snprintf(buffer, sizeof(buffer),
+            "IMU initialization failed: %d\r\n",
+            imu_status);
+      CDC_Transmit_FS((uint8_t *)buffer, len);
+    }
 
-		} else {
-			static char msg[] = "IMU read failed\r\n";
-			CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
-		}
-	} else {
-		int len = snprintf(buffer, sizeof(buffer),
-					"IMU initialization failed: %d\r\n",
-					imu_status);
-		CDC_Transmit_FS((uint8_t *)buffer, len);
-	}
+    // if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
+    // Error_Handler();
+    // }
 
-//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
-// 	Error_Handler();
-//   }
+    // HAL_Delay(1000);
 
-//   HAL_Delay(1000);
+    // if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
+    // Error_Handler();
+    // }
 
-//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
-// 	Error_Handler();
-//   }
-
-//   HAL_Delay(1000);
+    // HAL_Delay(1000);
   }
   /* USER CODE END 3 */
 }
