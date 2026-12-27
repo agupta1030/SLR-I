@@ -34,6 +34,8 @@
 #include "pca9685.h"
 #include "icm42688p.h"
 #include "crsf_decoder.h"
+#include <stdbool.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -51,8 +53,6 @@
 #define PCA9685_MODE1 		0x00
 #define PCA9685_MODE2 		0x01
 #define PCA9685_PRESCALE 	0xFE
-
-#define ESC_STOP_US 1000 //pulse width meaning zero throttle
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -63,20 +63,22 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-volatile uint8_t gyro_data_ready = 0;
-volatile uint32_t imu_period_cycles = 0;
-static uint32_t last_interrupt_cycles = 0;
-static uint8_t is_first_interrupt = 1;
-
 volatile uint8_t receiver_lost = 1; //start assumed lost - safest default before first frame ever arrives
 volatile uint8_t armed = 0;
 
-#define FAILSAFE_TIMEOUT_MS 300 //if nothing for more than this then we assume signal is lost
+#define FAILSAFE_TIMEOUT_MS 300 //silence longer than this = lost
 #define THROTTLE_ARM_CHANNEL 4 //pick an AUX channel on your TX for the arm switch - channel index 4 = "AUX1" in most setups, confirm against your TX's channel map
 #define THROTTLE_ARM_THRESHOLD 1500 //switch value above this "armed" position
 #define THROTTLE_LOW_THRESHOLD 300 //raw CRSF units; ~172-320 range counts as "stick at idle"
 
 pca9685_handle_t pca;
+
+#define RX_DMA_SIZE 128
+static uint8_t rx_dma[RX_DMA_SIZE]; //write received bytes here
+static uint16_t rx_pos = 0; //next byte that hasn't been read
+static CRSF_Decoder crsf; //library state and decoded values
+static volatile bool have_frame = false; //boolean if we have data from the controller
+static volatile uint32_t last_frame_ms = 0; //when controller data last came
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -88,6 +90,47 @@ void SystemClock_Config(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
+//send text over usb
+static void usb_send(char *text, int len) {
+  uint32_t start = HAL_GetTick();
+  while (CDC_Transmit_FS((uint8_t *)text, len) == USBD_BUSY && HAL_GetTick() - start < 10) {} //give up after 10 ms
+}
+
+//send reciever data
+static void print_receiver(void) {
+  static char text[192];
+  uint16_t ch[16]; //private copy of the channels
+
+  __disable_irq(); //stop values changing mid-copy by disabling interrupts
+  memcpy(ch, crsf.channels, sizeof(ch)); //copy the decoded channels into ch
+  uint32_t frame_ms = last_frame_ms;
+  bool got = have_frame;
+  __enable_irq(); //enable interrupts again
+
+  receiver_lost = !got || (HAL_GetTick() - frame_ms > FAILSAFE_TIMEOUT_MS);
+  int len = snprintf(text, sizeof(text), //build the line
+      "LOST: %u R:%u P:%u T:%u Y:%u CH5:%u CH6:%u CH7:%u CH8:%u CH9:%u CH10:%u\r\n",
+      receiver_lost, ch[0], ch[1], ch[2], ch[3], ch[4], ch[5], ch[6], ch[7], ch[8], ch[9]);
+
+  usb_send(text, len);
+}
+
+//send imu data
+static void print_imu(icm42688p_status_t status) {
+  static char text[128];
+  icm42688p_sample_t s; //holds one set of readings
+  int len;
+
+  //read only in initialization worked
+  if (status == ICM42688P_OK && icm42688p_read_sample(&s) == ICM42688P_OK) {
+    len = snprintf(text, sizeof(text), "A: %d %d %d | G: %d %d %d | T: %d\r\n",
+        s.ax, s.ay, s.az, s.gx, s.gy, s.gz, s.temp);
+  } else {
+    len = snprintf(text, sizeof(text), "IMU error, init status: %d\r\n", status);
+  }
+  
+  usb_send(text, len);
+}
 /* USER CODE END 0 */
 
 /**
@@ -129,19 +172,7 @@ int main(void)
   MX_TIM6_Init();
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
-
-    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
-
-    DWT->CYCCNT = 0;
-
-  	DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
 	icm42688p_status_t imu_status = icm42688p_init();
-	icm42688p_sample_t sample;
-
-	if (imu_status != ICM42688P_OK)
-	{
-	    Error_Handler();
-	}
 
 	pca.i2c_handle = &hi2c1;
 	pca.device_address = PCA9685_ADDR;
@@ -161,7 +192,9 @@ int main(void)
 	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
 	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
 
-	HAL_Delay(1);
+  if (HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rx_dma, RX_DMA_SIZE) != HAL_OK) Error_Handler();
+
+  HAL_Delay(1);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -173,60 +206,14 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	static char buffer[128];
-	if (gyro_data_ready) {
-		gyro_data_ready = 0;
+    static uint32_t last_print = 0;
 
-		//calculate time between interrupts
-	    float dt = (float)imu_period_cycles / (float)SystemCoreClock;
+    if (HAL_GetTick() - last_print >= 200) { //five times a second
+      last_print = HAL_GetTick();
 
-
-		if (icm42688p_read_sample(&sample) == ICM42688P_OK) {
-//			// ACCELEROMETER
-//			int len = snprintf(buffer, sizeof(buffer),
-//							"AX: %d | AY: %d | AZ: %d\r\n",
-//							sample.ax, sample.ay, sample.az);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
-//
-//			// GYROSCOPE
-//			len = snprintf(buffer, sizeof(buffer),
-//							"GX: %d | GY: %d | GZ: %d\r\n",
-//							sample.gx, sample.gy, sample.gz);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
-//
-//			// TEMPERATURE
-//			len = snprintf(buffer, sizeof(buffer), "TEMP: %d\r\n", sample.temp);
-//			CDC_Transmit_FS((uint8_t *)buffer, len);
-
-			d_pitch = sample.gx * dt;
-			d_roll = sample.gy *dt;
-			d_yaw = sample.gz *dt;
-
-
-		} else {
-			static char msg[] = "IMU read failed\r\n";
-			CDC_Transmit_FS((uint8_t *)msg, sizeof(msg) - 1);
-		}
-	} else {
-		int len = snprintf(buffer, sizeof(buffer),
-					"IMU initialization failed: %d\r\n",
-					imu_status);
-		CDC_Transmit_FS((uint8_t *)buffer, len);
-	}
-
-//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 287)) {
-// 	Error_Handler();
-//   }
-
-//   HAL_Delay(1000);
-
-//   if (!pca9685_set_channel_pwm_times(&pca, 0, 0, 328)) {
-// 	Error_Handler();
-//   }
-
-//   HAL_Delay(1000);
-
-
+      print_receiver();
+      print_imu(imu_status);
+    }
   }
   /* USER CODE END 3 */
 }
@@ -284,22 +271,30 @@ void SystemClock_Config(void)
 }
 
 /* USER CODE BEGIN 4 */
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
-{
-    if (GPIO_Pin == IMU_INT_Pin)
-    {
-    	uint32_t now = DWT->CYCCNT;
 
-		if (!is_first_interrupt)
-		{
-			imu_period_cycles = now - last_interrupt_cycles;
-		}
+//HAL calls this when new bytes arrive
+//Size = how far the buffer is filled
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size) {
+  if (huart->Instance != USART2) return; //ignore other UARTS
 
-		is_first_interrupt = 0;
-		last_interrupt_cycles = now;
-
-		gyro_data_ready = 1;
+  while (rx_pos < Size) { //only the new bytes
+    //feed one byte and then move to the next
+    if (CRSF_Feed(&crsf, rx_dma[rx_pos++]) == CRSF_FRAME_CHANNELS) {
+      last_frame_ms = HAL_GetTick(); //full valid stick frame
+      have_frame = true;
     }
+  }
+  
+  if (rx_pos >= RX_DMA_SIZE) rx_pos = 0; //wrap back
+}
+
+//called by HAL after a UART error
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
+  if (huart->Instance != USART2) return; //ignore other UARTS
+  HAL_UART_AbortReceive(&huart2); //stop the broken reception
+  CRSF_ResetParser(&crsf); //reset and drop half-read frames
+  rx_pos = 0; //reset buffer position
+  HAL_UARTEx_ReceiveToIdle_DMA(&huart2, rx_dma, RX_DMA_SIZE); //restart
 }
 /* USER CODE END 4 */
 
@@ -311,6 +306,10 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
+  
+  //set motor speeds to 0 (1000-2000)
+  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, 1000);
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, 1000);
   __disable_irq();
   while (1)
   {
