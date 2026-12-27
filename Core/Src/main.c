@@ -33,6 +33,7 @@
 #include <math.h>
 #include "pca9685.h"
 #include "icm42688p.h"
+#include "crsf_decoder.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -50,6 +51,8 @@
 #define PCA9685_MODE1 		0x00
 #define PCA9685_MODE2 		0x01
 #define PCA9685_PRESCALE 	0xFE
+
+#define ESC_STOP_US 1000 //pulse width meaning zero throttle
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -61,26 +64,17 @@
 
 /* USER CODE BEGIN PV */
 volatile uint8_t gyro_data_ready = 0;
-volatile uint32_t now_cycles = 0;
-uint32_t last_cycles = 0;
+volatile uint32_t imu_period_cycles = 0;
+static uint32_t last_interrupt_cycles = 0;
+static uint8_t is_first_interrupt = 1;
 
-uint8_t crsf_rx_buf[CRSF_BUF_SIZE];
-uint16_t crsf_channels[16];
-volatile uint8_t crsf_frame_ready = 0;
-
-volatile uint32_t last_crsf_cycles = 0;
 volatile uint8_t receiver_lost = 1; //start assumed lost - safest default before first frame ever arrives
-#define FAILSAFE_TIMEOUT_MS 300
-
 volatile uint8_t armed = 0;
+
+#define FAILSAFE_TIMEOUT_MS 300 //if nothing for more than this then we assume signal is lost
 #define THROTTLE_ARM_CHANNEL 4 //pick an AUX channel on your TX for the arm switch - channel index 4 = "AUX1" in most setups, confirm against your TX's channel map
 #define THROTTLE_ARM_THRESHOLD 1500 //switch value above this "armed" position
 #define THROTTLE_LOW_THRESHOLD 300 //raw CRSF units; ~172-320 range counts as "stick at idle"
-
-volatile uint32_t imu_period_cycles = 0;
-
-static uint32_t last_interrupt_cycles = 0;
-static uint8_t is_first_interrupt = 1;
 
 pca9685_handle_t pca;
 /* USER CODE END PV */
@@ -104,8 +98,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-	  uint8_t tx_address;
-	  uint8_t rx_response;
+	
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
