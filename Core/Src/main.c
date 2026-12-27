@@ -109,8 +109,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  uint8_t tx_address;
-  uint8_t rx_response;
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -333,7 +331,7 @@ void SystemClock_Config(void)
 // Counts CPU cycles between two IMU events
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 {
-  if (GPIO_Pin != IMU_INT_Pin) {    // confirm interrupt came from IMU pin
+  if (GPIO_Pin != GYRO_DRDY_Pin) {    // confirm interrupt came from IMU pin
     return;
   }
 
