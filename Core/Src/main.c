@@ -151,32 +151,21 @@ int main(void)
 	}
   */
 
-	// __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_OFF_US);
-	// __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_OFF_US);
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_OFF_US);
+	__HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_OFF_US);
 
-  // if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
-  // if (HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
+  if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
+  if (HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
 
-  // HAL_Delay(3000);
+  HAL_Delay(3000);
 
-	// __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_MIN_US + 250);
-	// __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_MIN_US + 250);
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_MIN_US + 250);
+	__HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_MIN_US + 250);
 
-  // HAL_Delay(3000);
+  HAL_Delay(3000);
 
-	// __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_OFF_US);
-	// __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_OFF_US);
-
-  __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, 1000);
-  __HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, 1500);
-
-  if (HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_1) != HAL_OK) {
-    Error_Handler();
-  }
-
-  if (HAL_TIM_PWM_Start(&htim4, TIM_CHANNEL_1) != HAL_OK) {
-    Error_Handler();
-  }
+	__HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_1, ESC_OFF_US);
+	__HAL_TIM_SET_COMPARE(&htim4, TIM_CHANNEL_1, ESC_OFF_US);
 
 	HAL_Delay(1);
   /* USER CODE END 2 */
