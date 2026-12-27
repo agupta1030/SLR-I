@@ -50,6 +50,10 @@
 #define PCA9685_MODE1 		0x00
 #define PCA9685_MODE2 		0x01
 #define PCA9685_PRESCALE 	0xFE
+
+#define ESC_MIN_US 1000U
+#define ESC_MAX_US 2000U
+#define ESC_OFF_US ESC_MIN_US
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -146,8 +150,8 @@ int main(void)
 		Error_Handler();
 	}
 
-	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, 1000);
-	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, 1000);
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_MIN_US + 250);
+	__HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ESC_MIN_US + 250);
 
 	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
 	if (HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
@@ -275,9 +279,13 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  armed = 0;
+  if (htim2.Instance == TIM2 && __HAL_RCC_TIM2_IS_CLK_ENABLED()) {
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, ESC_OFF_US);
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, ESC_OFF_US);
+  }
   while (1)
   {
-
   }
   /* USER CODE END Error_Handler_Debug */
 }
